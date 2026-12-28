@@ -58,7 +58,10 @@ function afficher(total, pages) {
     .filter(n => n >= 1 && n <= pages);
   $("pagination").replaceChildren(
     bouton("Précédent", page - 1, page <= 1),
-    ...numeros.map(n => bouton(String(n), n, false)),
+    ...numeros.flatMap((n, i) => [
+      ...(i && n - numeros[i - 1] > 1 ? [el("span", {}, "…")] : []),
+      bouton(String(n), n, false),
+    ]),
     bouton("Suivant", page + 1, page >= pages),
     el("span", {}, `${total} résultat(s)`));
 }
@@ -81,7 +84,8 @@ function ligne(etu, index) {
     }
     tr.append(td);
   }
-  tr.append(el("td", {}, etu.moyenne_generale == null ? "-" : etu.moyenne_generale.toFixed(2)));
+  tr.append(el("td", { className: etu.moyenne_generale < 10 && etu.moyenne_generale != null ? "invalide" : "" },
+    etu.moyenne_generale == null ? "-" : etu.moyenne_generale.toFixed(2)));
 
   const derniere = el("td");
   if (modifiable(etu)) {
@@ -243,3 +247,11 @@ $("reinitialiser").onclick = () => {
   message("");
   charger(1);
 };
+
+let effacement;
+new MutationObserver(() => {
+  clearTimeout(effacement);
+  if ($("message").className !== "erreur") {
+    effacement = setTimeout(() => { $("message").textContent = ""; }, 4000);
+  }
+}).observe($("message"), { childList: true });
