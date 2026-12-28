@@ -60,3 +60,4 @@ details div { margin-top: 4px; }
 }
 #lignes td:last-child input[type="checkbox"]:checked { background: var(--db); }
 #lignes td:last-child input[type="checkbox"]:checked::after { left: 18px; }
+#q { flex: 1; min-width: 220px; }

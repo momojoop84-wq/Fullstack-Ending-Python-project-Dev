@@ -235,3 +235,11 @@ function majBoutons() {
 document.querySelector("table").addEventListener("change", majBoutons);
 new MutationObserver(majBoutons).observe($("lignes"), { childList: true });
 majBoutons();
+
+$("reinitialiser").onclick = () => {
+  clearTimeout(attente);
+  const defauts = { q: "", champ: "tous", classe: "", source: "", validite: "valide", vue: "actifs" };
+  Object.entries(defauts).forEach(([id, valeur]) => { $(id).value = valeur; });
+  message("");
+  charger(1);
+};
