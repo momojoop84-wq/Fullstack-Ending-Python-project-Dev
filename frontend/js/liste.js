@@ -223,5 +223,15 @@ $("q").oninput = () => { clearTimeout(attente); attente = setTimeout(() => charg
 for (const id of ["champ", "classe", "source", "validite", "vue", "limit"]) {
   $(id).onchange = () => { message(""); charger(1); };
 }
+
 chargerClasses();
 charger(1);
+function majBoutons() {
+  const choisis = selection();
+  $("importer").disabled = !choisis.some(e => e.source === "JSON" && e.valide);
+  $("archiver").disabled = !choisis.some(e => e.source === "DB");
+  $("restaurer").disabled = !choisis.some(e => e.source === "DB");
+}
+document.querySelector("table").addEventListener("change", majBoutons);
+new MutationObserver(majBoutons).observe($("lignes"), { childList: true });
+majBoutons();
