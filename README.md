@@ -2,6 +2,18 @@
 
 FastAPI, PostgreSQL (SQL écrit à la main), HTML/CSS/JavaScript et Chart.js.
 
+Application web de gestion des notes d'étudiants, qui réutilise les données du projet Python.
+
+- Liste paginée combinant PostgreSQL et JSON
+- Recherche, filtres, ajout, modification, importation et archivage
+- Tableau de bord avec indicateurs et graphiques
+
+## Aperçu
+
+![Registre des étudiants](docs/registre.png)
+
+![Tableau de bord](docs/dashboard.png)
+
 ## Installation (Linux)
 
 Prérequis : Python 3.10+, `python3-venv`, PostgreSQL.
