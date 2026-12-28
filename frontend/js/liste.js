@@ -12,6 +12,17 @@ function message(texte, erreur = false) {
 const texteDe = (etu, champ) => champ === "matieres" ? notesEnTexte(etu.matieres) : etu[champ];
 const modifiable = etu => etu.source === "DB" && !etu.archive;
 
+function contenu(etu, champ) {
+  if (champ !== "matieres") return etu[champ];
+  const notes = Object.entries(etu.matieres);
+  const pastilles = notes.map(([nom, m]) => el("span", {
+    className: "pastille" + (m.moyenne < 10 ? " faible" : ""),
+  }, `${nom} ${m.moyenne?.toFixed(1) ?? "-"}`));
+  const details = notes.map(([nom, m]) =>
+    el("div", {}, `${nom} : devoirs ${m.devoirs.join(", ")} ; examen ${m.examen}`));
+  return el("details", {}, el("summary", {}, ...pastilles), ...details);
+}
+
 async function charger(nouvellePage = page) {
   const courante = ++demande;
   const params = new URLSearchParams({ page: nouvellePage, limit: $("limit").value });
@@ -61,7 +72,7 @@ function ligne(etu, index) {
       ...(etu.valide ? [] : [el("div", { className: "invalide" }, "Invalide : " + etu.erreurs.join(", "))])));
 
   for (const champ of CHAMPS) {
-    const td = el("td", { className: champ === "matieres" ? "matieres" : "" }, texteDe(etu, champ));
+    const td = el("td", { className: champ === "matieres" ? "matieres" : "" }, contenu(etu, champ));
     if (modifiable(etu)) {
       td.classList.add("editable");
       td.tabIndex = 0;
@@ -101,7 +112,7 @@ async function enregistrer(etu, modifications) {
 function editerCellule(td, etu, champ) {
   if (td.querySelector("input, textarea")) return;
   const saisie = champSaisie(etu, champ);
-  const annuler = () => { td.textContent = texteDe(etu, champ); };
+  const annuler = () => { td.replaceChildren(contenu(etu, champ)); };
   saisie.onkeydown = async e => {
     if (e.key === "Escape") { e.stopPropagation(); annuler(); td.focus(); }
     if (e.key !== "Enter" || e.shiftKey) return;
@@ -122,7 +133,7 @@ function editerLigne(tr, etu, actif) {
   const cellules = [...tr.children].slice(2, 2 + CHAMPS.length);
   const derniere = tr.lastElementChild;
   if (!actif) {
-    cellules.forEach((td, i) => { td.textContent = texteDe(etu, CHAMPS[i]); });
+    cellules.forEach((td, i) => { td.replaceChildren(contenu(etu, CHAMPS[i])); });
     derniere.querySelector("button")?.remove();
     return;
   }

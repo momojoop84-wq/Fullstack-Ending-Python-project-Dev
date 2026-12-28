@@ -43,3 +43,7 @@ dialog label > * { display:block; width:100%; }
 .graphiques { display:grid; grid-template-columns:repeat(auto-fit,minmax(330px,1fr)); gap:16px; }
 .graphiques section { background:var(--papier); padding:14px; min-width:0; }
 .zone { position:relative; height:260px; }
+summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; gap: 4px; }
+.pastille { background: var(--fond); border-radius: 10px; padding: 1px 8px; white-space: nowrap; }
+.pastille.faible { color: var(--marge); font-weight: 700; }
+details div { margin-top: 4px; }
