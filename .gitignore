@@ -13,4 +13,4 @@ env/
 *.sqlite
 
 # IDE (VS Code)
-.vscode/
+.vscode/sauvegardes/

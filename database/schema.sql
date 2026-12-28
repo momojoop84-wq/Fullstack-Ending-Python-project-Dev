@@ -1,49 +1,39 @@
--- 1. Suppression des tables si elles existent (pour pouvoir relancer le script sans erreur)
-DROP TABLE IF EXISTS devoir;
-DROP TABLE IF EXISTS note;
-DROP TABLE IF EXISTS etudiant;
-DROP TABLE IF EXISTS classe;
-DROP TABLE IF EXISTS matiere;
+-- ATTENTION : ce script supprime puis recrée les tables.
+DROP TABLE IF EXISTS devoir, note, etudiant, matiere, classe CASCADE;
 
--- 2. Création de la table CLASSE
 CREATE TABLE classe (
-    id SERIAL PRIMARY KEY,             -- ID unique généré automatiquement (1, 2, 3...)
-    nom_classe VARCHAR(10) UNIQUE NOT NULL -- Ex: '6A', '3B'. UNIQUE interdit les doublons de classes.
+    id SERIAL PRIMARY KEY,
+    nom_classe VARCHAR(10) UNIQUE NOT NULL
 );
 
--- 3. Création de la table MATIERE
 CREATE TABLE matiere (
     id SERIAL PRIMARY KEY,
-    nom_matiere VARCHAR(50) UNIQUE NOT NULL -- Ex: 'Mathématiques', 'Histoire'
+    nom_matiere VARCHAR(50) UNIQUE NOT NULL
 );
 
--- 4. Création de la table ETUDIANT (La plus importante)
 CREATE TABLE etudiant (
     id SERIAL PRIMARY KEY,
-    numero VARCHAR(50) UNIQUE NOT NULL, -- Le numéro unique identifiant l'élève (Clé métier)
-    code VARCHAR(6),                   -- Ex: ABC123
+    numero VARCHAR(50) UNIQUE NOT NULL,
+    code VARCHAR(6) NOT NULL,
     nom VARCHAR(100) NOT NULL,
     prenom VARCHAR(100) NOT NULL,
-    date_naissance DATE,
-    classe_id INTEGER,                  -- Clé étrangère vers la table classe
-    archive BOOLEAN DEFAULT FALSE,      -- FALSE = actif, TRUE = archivé
-    FOREIGN KEY (classe_id) REFERENCES classe(id) -- Lien entre l'élève et sa classe
+    date_naissance DATE NOT NULL,
+    classe_id INTEGER NOT NULL REFERENCES classe(id),
+    moyenne_generale DECIMAL(4,2) CHECK (moyenne_generale BETWEEN 0 AND 20),
+    archive BOOLEAN NOT NULL DEFAULT FALSE
 );
 
--- 5. Création de la table NOTE (Liaison Étudiant - Matière)
 CREATE TABLE note (
     id SERIAL PRIMARY KEY,
-    etudiant_id INTEGER NOT NULL,
-    matiere_id INTEGER NOT NULL,
-    moyenne_generale DECIMAL(4,2),     -- La moyenne calculée (ex: 14.50)
-    FOREIGN KEY (etudiant_id) REFERENCES etudiant(id) ON DELETE CASCADE, -- Si on supprime l'élève, on supprime ses notes
-    FOREIGN KEY (matiere_id) REFERENCES matiere(id)
+    etudiant_id INTEGER NOT NULL REFERENCES etudiant(id) ON DELETE CASCADE,
+    matiere_id INTEGER NOT NULL REFERENCES matiere(id),
+    note_examen DECIMAL(4,2) NOT NULL CHECK (note_examen BETWEEN 0 AND 20),
+    moyenne DECIMAL(4,2) NOT NULL CHECK (moyenne BETWEEN 0 AND 20),
+    UNIQUE (etudiant_id, matiere_id)
 );
 
--- 6. Création de la table DEVOIR (Détail des notes)
 CREATE TABLE devoir (
     id SERIAL PRIMARY KEY,
-    note_id INTEGER NOT NULL,
-    valeur DECIMAL(4,2),               -- La note chiffrée
-    type_devoir VARCHAR(20)            -- 'devoir' ou 'examen'
+    note_id INTEGER NOT NULL REFERENCES note(id) ON DELETE CASCADE,
+    valeur DECIMAL(4,2) NOT NULL CHECK (valeur BETWEEN 0 AND 20)
 );

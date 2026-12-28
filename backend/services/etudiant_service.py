@@ -1,128 +1,230 @@
-from typing import List, Tuple
-from models.schemas import EtudiantResponse
-from core.database import get_connection
-from services.json_service import charger_donnees_json
-import psycopg2
+"""Accès PostgreSQL (SQL écrit à la main) et fusion avec les fichiers JSON."""
+from psycopg2 import errors
+from pydantic import ValidationError
 
-def get_etudiants_hybride(page: int = 1, limit: int = 5) -> dict:
-    """
-    Récupère les étudiants en mélangeant BDD (Source Principale) et JSON (Source Secondaire).
-    """
-    conn = get_connection()
-    if not conn:
-        return {"total": 0, "page": page, "page_size": limit, "data": []}
-    
-    cursor = conn.cursor()
-    donnees_finale = []
-    source_tags = []
+from core.database import transaction
+from models.schemas import EtudiantCreate, EtudiantUpdate, moyenne_generale
+from services.json_service import charger_invalides, charger_valides
 
-    try:
-        # --- 1. Calcul de l'offset (Le Pointeur) ---
-        offset = (page - 1) * limit
+CHAMPS_RECHERCHE = ("numero", "code", "nom", "prenom")
 
-        # --- 2. Récupération depuis la BDD (Source Principale) ---
-        # On essaie de prendre 'limit' éléments à partir de l'offset
-        query = """
-            SELECT e.id, e.numero, e.code, e.nom, e.prenom, e.date_naissance, c.nom_classe as classe, e.moyenne_generale 
-            FROM etudiant e
-            LEFT JOIN classe c ON e.classe_id = c.id
-            WHERE e.archive = FALSE 
-            ORDER BY e.id 
-            LIMIT %s OFFSET %s
-        """
-        cursor.execute(query, (limit, offset))
-        rows_db = cursor.fetchall()
-        
-        # On récupère les noms de colonnes pour créer un dictionnaire propre
-        col_names = [desc[0] for desc in cursor.description]
 
-        # Conversion des lignes SQL en dictionnaires
-        db_results = []
-        for row in rows_db:
-            db_dict = dict(zip(col_names, row))
-            # On ajoute la source
-            db_dict['source'] = 'DB'
-            db_dict['date_naissance'] = str(db_dict['date_naissance'])  # Convertir la date en string pour la compatibilité JSON
-            # On ajoute les matières (vide pour l'instant dans la BDD simple, on pourrait les joindre)
-            db_dict['matieres'] = {} 
-            db_results.append(EtudiantResponse(**db_dict))
+class Doublon(Exception):
+    pass
 
-        donnees_finale.extend(db_results)
-        nb_recup_db = len(db_results)
 
-        # --- 3. Logique de Complément (Le JSON) ---
-        # Si la BDD n'a pas donné assez de lignes pour remplir la page
-        if nb_recup_db < limit:
-            manquants = limit - nb_recup_db
-            
-            # Calcul de l'index de départ dans le JSON
-            # Formule : (Page * Limit) - (Total BDD déjà pris)
-            # Mais pour simplifier : on prend le JSON à partir de l'offset global si on suppose que le JSON suit la BDD
-            # Pour ce projet, on va dire que le JSON complète "à la suite".
-            
-            # On charge tout le JSON (pour l'instant, c'est acceptable pour un petit fichier)
-            json_data = charger_donnees_json()
-            
-            # Calcul où on en est dans le flux global
-            global_index_end = page * limit
-            global_index_start = global_index_end - limit
-            
-            # Si on est dans la zone où la BDD est vide, on doit "sauter" la partie BDD
-            # Ici, on fait une hypothèse simple : le JSON est utilisé quand la BDD est vide ou en fin de liste.
-            
-            # Logique simplifiée pour le projet :
-            # On prend les premiers éléments du JSON qui n'ont pas encore été "virtuellement" affichés.
-            # Comme on n'a pas de base de données qui stocke "où on en est dans le JSON", 
-            # on va simuler en disant : Le JSON commence là où la BDD s'arrête.
-            
-            # On récupère le total d'élèves en BDD (non archivés)
-            cursor.execute("SELECT COUNT(*) FROM etudiant WHERE archive = FALSE")
-            total_db_count = cursor.fetchone()[0]
-            
-            # Calcul de l'index de départ dans la liste JSON
-            # Si on est à la page 1 (index 0-4) et que la BDD a 2 élèves.
-            # On a pris 2 en BDD. Il nous en manque 3.
-            # On prend les 3 premiers du JSON.
-            
-            # Si on est à la page 2 (index 5-9) et que la BDD a 2 élèves.
-            # La page 1 a pris [DB0, DB1, JSON0, JSON1, JSON2].
-            # La page 2 doit prendre [JSON3, JSON4, JSON5, JSON6, JSON7].
-            # Formule : index_json_debut = (Page * Limit) - total_db_count - (Limit - nb_recup_db_page_prec)
-            # C'est complexe sans état (stateless).
-            
-            # APPROCHE SIMPLIFIÉE POUR VALIDER LE SUJET :
-            # Si la BDD ne renvoie rien (ou pas assez), on complète avec le JSON
-            # en se basant sur l'index global.
-            
-            start_json = global_index_start - total_db_count
-            
-            if start_json < 0:
-                # On est dans une page "mixte" (partie BDD, partie JSON)
-                start_json = 0 
-                # Dans ce cas, on a déjà pris la partie BDD au-dessus.
-                # On doit prendre 'manquants' éléments dans le JSON.
-                json_slice = json_data[start_json : start_json + manquants]
+class Introuvable(Exception):
+    pass
+
+
+# ---------- Lecture ----------
+
+def _filtre_sql(q, champ, classe, archive):
+    conditions, params = ["e.archive = %s"], [archive]
+    if q:
+        motif = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        # Les noms de colonnes viennent d'une liste fixe, jamais de l'utilisateur
+        colonnes = [champ] if champ in CHAMPS_RECHERCHE else CHAMPS_RECHERCHE
+        conditions.append("(" + " OR ".join(f"e.{c} ILIKE %s" for c in colonnes) + ")")
+        params += [motif] * len(colonnes)
+    if classe:
+        conditions.append("c.nom_classe = %s")
+        params.append(classe)
+    return " AND ".join(conditions), params
+
+
+def _correspond(ligne, q, champ, classe):
+    if classe and ligne["classe"] != classe:
+        return False
+    colonnes = [champ] if champ in CHAMPS_RECHERCHE else CHAMPS_RECHERCHE
+    return not q or any(q.lower() in ligne[c].lower() for c in colonnes)
+
+
+def _ajouter_matieres(cursor, etudiants):
+    if not etudiants:
+        return
+    par_id = {e["id"]: e for e in etudiants}
+    cursor.execute("""
+        SELECT n.etudiant_id, m.nom_matiere, n.note_examen, n.moyenne,
+               ARRAY_AGG(d.valeur ORDER BY d.id)
+        FROM note n
+        JOIN matiere m ON m.id = n.matiere_id
+        JOIN devoir d ON d.note_id = n.id
+        WHERE n.etudiant_id = ANY(%s)
+        GROUP BY n.id, m.nom_matiere
+        ORDER BY n.id
+    """, (list(par_id),))
+    for etudiant_id, matiere, examen, moyenne, devoirs in cursor.fetchall():
+        par_id[etudiant_id]["matieres"][matiere] = {
+            "devoirs": [float(d) for d in devoirs],
+            "examen": float(examen),
+            "moyenne": float(moyenne),
+        }
+
+
+def numeros_en_base(cursor):
+    """Tous les numéros, archivés compris : ils masquent les lignes JSON."""
+    cursor.execute("SELECT numero FROM etudiant")
+    return {row[0] for row in cursor.fetchall()}
+
+
+def lister(page=1, limit=5, q="", champ="tous", classe="", source="", validite="valide",
+           vue="actifs"):
+    q = q.strip()
+    offset = (page - 1) * limit
+    archive = vue == "archives"
+    total_db, data = 0, []
+
+    with transaction() as cursor:
+        # La base ne contient que des données valides
+        if source != "JSON" and validite != "invalide":
+            where, params = _filtre_sql(q, champ, classe, archive)
+            jointure = f"FROM etudiant e JOIN classe c ON c.id = e.classe_id WHERE {where}"
+            cursor.execute(f"SELECT COUNT(*) {jointure}", params)
+            total_db = cursor.fetchone()[0]
+            cursor.execute(f"""
+                SELECT e.id, e.numero, e.code, e.nom, e.prenom, e.date_naissance,
+                       c.nom_classe, e.moyenne_generale, e.archive
+                {jointure}
+                ORDER BY e.id
+                LIMIT %s OFFSET %s
+            """, params + [limit, offset])
+            for r in cursor.fetchall():
+                data.append({
+                    "id": r[0], "source": "DB", "numero": r[1], "code": r[2], "nom": r[3],
+                    "prenom": r[4], "date_naissance": r[5].strftime("%d/%m/%Y"),
+                    "classe": r[6],
+                    "moyenne_generale": None if r[7] is None else float(r[7]),
+                    "archive": r[8], "matieres": {},
+                })
+            _ajouter_matieres(cursor, data)
+        deja_en_base = numeros_en_base(cursor)
+
+    json_filtre = []
+    if source != "DB" and not archive:
+        lignes = []
+        if validite != "invalide":
+            lignes += charger_valides()
+        if validite != "valide":
+            lignes += charger_invalides()
+        json_filtre = [l for l in lignes
+                       if l["numero"] not in deja_en_base and _correspond(l, q, champ, classe)]
+
+    # La liste est « toutes les lignes DB, puis toutes les lignes JSON »
+    offset_json = max(0, offset - total_db)
+    data += json_filtre[offset_json:offset_json + limit - len(data)]
+
+    return {"total": total_db + len(json_filtre), "page": page, "page_size": limit, "data": data}
+
+
+def lister_classes():
+    with transaction() as cursor:
+        cursor.execute("SELECT nom_classe FROM classe")
+        classes = {row[0] for row in cursor.fetchall()}
+    return sorted(classes | {l["classe"] for l in charger_valides()})
+
+
+# ---------- Écriture ----------
+
+def _id_classe(cursor, nom):
+    cursor.execute("""
+        INSERT INTO classe (nom_classe) VALUES (%s)
+        ON CONFLICT (nom_classe) DO UPDATE SET nom_classe = EXCLUDED.nom_classe
+        RETURNING id
+    """, (nom,))
+    return cursor.fetchone()[0]
+
+
+def _enregistrer_notes(cursor, etudiant_id, matieres):
+    cursor.execute("DELETE FROM note WHERE etudiant_id = %s", (etudiant_id,))
+    for nom, matiere in matieres.items():
+        cursor.execute("""
+            INSERT INTO matiere (nom_matiere) VALUES (%s)
+            ON CONFLICT (nom_matiere) DO UPDATE SET nom_matiere = EXCLUDED.nom_matiere
+            RETURNING id
+        """, (nom.strip(),))
+        matiere_id = cursor.fetchone()[0]
+        cursor.execute("""
+            INSERT INTO note (etudiant_id, matiere_id, note_examen, moyenne)
+            VALUES (%s, %s, %s, %s) RETURNING id
+        """, (etudiant_id, matiere_id, matiere.examen, matiere.moyenne))
+        note_id = cursor.fetchone()[0]
+        for valeur in matiere.devoirs:
+            cursor.execute("INSERT INTO devoir (note_id, valeur) VALUES (%s, %s)",
+                           (note_id, valeur))
+
+
+def _inserer(cursor, e: EtudiantCreate):
+    """Retourne l'id créé, ou None si le numéro existe déjà."""
+    cursor.execute("""
+        INSERT INTO etudiant (numero, code, nom, prenom, date_naissance, classe_id,
+                              moyenne_generale)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (numero) DO NOTHING
+        RETURNING id
+    """, (e.numero, e.code, e.nom, e.prenom, e.date_naissance,
+          _id_classe(cursor, e.classe), moyenne_generale(e.matieres)))
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    _enregistrer_notes(cursor, row[0], e.matieres)
+    return row[0]
+
+
+def ajouter(etudiant: EtudiantCreate):
+    with transaction() as cursor:
+        nouvel_id = _inserer(cursor, etudiant)
+        if nouvel_id is None:
+            raise Doublon(etudiant.numero)
+    return nouvel_id
+
+
+def importer(refs):
+    par_ref = {l["ref"]: l for l in charger_valides()}
+    bilan = {"importes": 0, "doublons": 0, "erreurs": 0}
+    with transaction() as cursor:
+        for ref in refs:
+            ligne = par_ref.get(ref)
+            try:
+                etudiant = EtudiantCreate(**{
+                    champ: ligne[champ] for champ in EtudiantCreate.model_fields
+                }) if ligne else None
+            except ValidationError:
+                etudiant = None
+            if etudiant is None:
+                bilan["erreurs"] += 1
+            elif _inserer(cursor, etudiant) is None:
+                bilan["doublons"] += 1
             else:
-                # On est dans une page "Pure JSON" (la BDD est finie)
-                # On doit prendre 'limit' éléments dans le JSON
-                json_slice = json_data[start_json : start_json + limit]
+                bilan["importes"] += 1
+    return bilan
 
-            # Conversion des données JSON
-            for item in json_slice:
-                item['source'] = 'JSON' # On TAG la source
-                # Pour la compatibilité avec le modèle Pydantic, on s'assure que les champs correspondent
-                item['moyenne_generale'] = item.get('moyenne_generale', 0)
-                donnees_finale.append(EtudiantResponse(**item))
 
-    except Exception as e:
-        print(f"Erreur service étudiant : {e}")
-    finally:
-        cursor.close()
-        conn.close()
+def modifier(etudiant_id, modification: EtudiantUpdate):
+    champs = modification.model_dump(exclude_unset=True)
+    try:
+        with transaction() as cursor:
+            cursor.execute("SELECT id FROM etudiant WHERE id = %s AND archive = FALSE FOR UPDATE",
+                           (etudiant_id,))
+            if cursor.fetchone() is None:
+                raise Introuvable(etudiant_id)
+            if "matieres" in champs:
+                champs.pop("matieres")
+                _enregistrer_notes(cursor, etudiant_id, modification.matieres)
+                champs["moyenne_generale"] = moyenne_generale(modification.matieres)
+            if "classe" in champs:
+                champs["classe_id"] = _id_classe(cursor, champs.pop("classe"))
+            if champs:
+                # Les clés sont les champs déclarés dans EtudiantUpdate
+                affectations = ", ".join(f"{c} = %s" for c in champs)
+                cursor.execute(f"UPDATE etudiant SET {affectations} WHERE id = %s",
+                               [*champs.values(), etudiant_id])
+    except errors.UniqueViolation:
+        raise Doublon(modification.numero)
 
-    return {
-        "total": len(donnees_finale) + (limit if len(donnees_finale) >= limit else 0), # Estimation
-        "page": page,
-        "page_size": limit,
-        "data": donnees_finale
-    }
+
+def changer_archive(ids, archive):
+    with transaction() as cursor:
+        cursor.execute("UPDATE etudiant SET archive = %s WHERE id = ANY(%s) AND archive <> %s",
+                       (archive, ids, archive))
+        return cursor.rowcount

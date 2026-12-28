@@ -1,40 +1,68 @@
-from fastapi import APIRouter, Query
-from models.schemas import EtudiantListResponse
-from services.etudiant_service import get_etudiants_hybride
-from pydantic import BaseModel
-from typing import List 
-from core.database import get_connection
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Query
+
+from models.schemas import (EtudiantCreate, EtudiantListResponse, EtudiantUpdate, IdsRequest,
+                            RefsRequest)
+from services import etudiant_service as service
+from services import stats_service
 
 router = APIRouter()
 
+
 @router.get("/etudiants", response_model=EtudiantListResponse)
 def lire_etudiants(
-    page: int = Query(1, ge=1, description="Numéro de la page"),
-    limit: int = Query(5, ge=1, le=100, description="Nombre d'éléments par page")
+    page: int = Query(1, ge=1),
+    limit: int = Query(5, ge=1, le=100),
+    q: str = "",
+    champ: Literal["tous", "numero", "code", "nom", "prenom"] = "tous",
+    classe: str = "",
+    source: Literal["", "DB", "JSON"] = "",
+    validite: Literal["tous", "valide", "invalide"] = "valide",
+    vue: Literal["actifs", "archives"] = "actifs",
 ):
-    """
-    Endpoint principal pour récupérer la liste des étudiants.
-    Fusionne les données de la Base de Données et du fichier JSON.
-    """
-    resultats = get_etudiants_hybride(page=page, limit=limit)
-    
-    return resultats
+    return service.lister(page, limit, q, champ, classe, source, validite, vue)
 
-# --- Endpoint pour importer les étudiants depuis le JSON vers la BDD ---
-class ImportRequest(BaseModel):
-    numeros: List[str]  # Liste des numéros d'étudiants à importer depuis le JSON
 
-@router.post("/importer") 
-def importer_etudiants(request: ImportRequest):
-    """
-    Importe une liste d'étudiants depuis le JSON vers la BDD.
-    Vérifie les doublons via le champ 'numero'.
-    """
-    from services.import_service import importer_json_vers_bdd
-    
-    resultat = importer_json_vers_bdd(request.numeros)
-    
-    return {
-        "message": f"Importation terminée.",
-        "details": resultat
-    }
+@router.post("/etudiants", status_code=201)
+def ajouter_etudiant(etudiant: EtudiantCreate):
+    try:
+        return {"id": service.ajouter(etudiant)}
+    except service.Doublon:
+        raise HTTPException(409, "Ce numéro existe déjà en base")
+
+
+@router.patch("/etudiants/{etudiant_id}")
+def modifier_etudiant(etudiant_id: int, modification: EtudiantUpdate):
+    try:
+        service.modifier(etudiant_id, modification)
+    except service.Introuvable:
+        raise HTTPException(404, "Étudiant introuvable ou archivé")
+    except service.Doublon:
+        raise HTTPException(409, "Ce numéro existe déjà en base")
+    return {"message": "Modification enregistrée"}
+
+
+@router.post("/etudiants/importer")
+def importer_etudiants(demande: RefsRequest):
+    return service.importer(demande.refs)
+
+
+@router.post("/etudiants/archiver")
+def archiver(demande: IdsRequest):
+    return {"nombre": service.changer_archive(demande.ids, True)}
+
+
+@router.post("/etudiants/restaurer")
+def restaurer(demande: IdsRequest):
+    return {"nombre": service.changer_archive(demande.ids, False)}
+
+
+@router.get("/classes")
+def classes():
+    return service.lister_classes()
+
+
+@router.get("/stats")
+def stats():
+    return stats_service.calculer()

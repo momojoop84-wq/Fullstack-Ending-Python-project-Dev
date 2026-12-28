@@ -1,31 +1,31 @@
-import psycopg2
-from psycopg2 import Error
 import os
+from contextlib import contextmanager
+
+import psycopg2
 from dotenv import load_dotenv
 
-# On charge les variables du fichier .env
-load_dotenv()
+load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
+
 
 def get_connection():
-    connection = None
-    try:
-        connection = psycopg2.connect(
-            host=os.getenv("DB_HOST"),
-            port=os.getenv("DB_PORT"),
-            database=os.getenv("DB_NAME"),
-            user=os.getenv("DB_USER"),
-            password=os.getenv("DB_PASS")
-        )
-        # Pour le debug, on peut commenter la ligne suivante une fois que ça marche
-        #print("✅ Connexion à PostgreSQL réussie (via .env) !") 
-        return connection
+    if not os.getenv("DB_HOST"):
+        raise RuntimeError("DB_HOST absent : vérifiez backend/.env")
+    return psycopg2.connect(
+        host=os.getenv("DB_HOST"),
+        port=os.getenv("DB_PORT", "5432"),
+        dbname=os.getenv("DB_NAME"),
+        user=os.getenv("DB_USER"),
+        password=os.getenv("DB_PASS"),
+    )
 
-    except (Exception, Error) as error:
-        print(f"❌ Erreur de connexion : {error}")
-        return None
 
-if __name__ == "__main__":
+@contextmanager
+def transaction():
+    """Curseur avec commit automatique, rollback en cas d'erreur."""
     conn = get_connection()
-    if conn:
-        print("Test de connexion sécurisée réussi !")
+    try:
+        with conn:
+            with conn.cursor() as cursor:
+                yield cursor
+    finally:
         conn.close()

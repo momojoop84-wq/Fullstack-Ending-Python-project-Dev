@@ -1,0 +1,45 @@
+/* Thème « registre de classe » : encre, papier, marge rouge */
+:root { --encre:#1d2b4f; --papier:#fff; --fond:#e9edf3; --ligne:#c9d3e3; --marge:#c4384b;
+        --db:#1f7a55; --json:#9a6200; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--fond); color:var(--encre);
+       font:15px/1.45 "Segoe UI", system-ui, sans-serif; }
+header { background:var(--encre); color:#fff; padding:14px 24px; display:flex; gap:24px;
+         align-items:baseline; flex-wrap:wrap; }
+h1 { font:600 1.5rem Georgia, serif; margin:0; }
+h2 { font:600 1.1rem Georgia, serif; margin:0 0 12px; }
+header a { color:#cfdcff; }
+main { max-width:1300px; margin:20px auto; padding:0 16px; }
+.barre { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }
+input, select, textarea, button { font:inherit; color:inherit; padding:6px 10px;
+  border:1px solid var(--ligne); border-radius:4px; background:var(--papier); }
+button { cursor:pointer; }
+button.principal { background:var(--encre); color:#fff; border-color:var(--encre); }
+button.actif { outline:2px solid var(--marge); }
+button:disabled { opacity:.4; cursor:default; }
+:focus-visible { outline:2px solid var(--marge); outline-offset:1px; }
+.feuille { background:var(--papier); border-left:4px solid var(--marge); overflow-x:auto; }
+table { width:100%; border-collapse:collapse; }
+th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--ligne);
+         vertical-align:top; }
+th { font-weight:600; border-bottom:2px solid var(--encre); }
+td input, td textarea { width:100%; min-width:80px; }
+td.matieres { max-width:330px; font-size:13px; }
+td.matieres textarea { min-width:260px; }
+td.editable { cursor:text; }
+.source { font-weight:700; font-size:12px; border:2px solid; border-radius:3px; padding:0 6px; }
+.source.DB { color:var(--db); } .source.JSON { color:var(--json); }
+.erreur, .invalide { color:var(--marge); }
+#message { min-height:1.5em; margin:8px 0; }
+dialog { border:0; border-top:4px solid var(--marge); border-radius:4px; width:min(520px,94vw);
+         color:var(--encre); padding:20px; }
+dialog::backdrop { background:rgba(29,43,79,.55); }
+dialog label { display:block; margin-bottom:8px; }
+dialog label > * { display:block; width:100%; }
+.kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:1px;
+        background:var(--ligne); border:1px solid var(--ligne); margin-bottom:16px; }
+.kpis div { background:var(--papier); padding:12px; }
+.kpis strong { display:block; font:600 2rem Georgia, serif; }
+.graphiques { display:grid; grid-template-columns:repeat(auto-fit,minmax(330px,1fr)); gap:16px; }
+.graphiques section { background:var(--papier); padding:14px; min-width:0; }
+.zone { position:relative; height:260px; }
